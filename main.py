@@ -7,10 +7,10 @@ from config import TELEGRAM_BOT_TOKEN, SHEET_URL, TZ
 
 bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
 
-# e.g. "15 Dec 2026, 11:41 PM" - use datetime.now(TZ).strftime(TIME_FORMAT) when saving
-TIME_FORMAT = "%-d %b %Y, %-I:%M %p"
+# e.g. "15 dec 2026, 11:41 pm"
+time_format = "%-d %b %Y, %-I:%M %p"
 
-# add your handlers above this line
+# telegram bot polling
 if __name__ == "__main__":
-    print("Bot is running. Press Ctrl+C to stop.")
+    print("Bot is running...")
     bot.infinity_polling()
