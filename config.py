@@ -1,0 +1,25 @@
+import os
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+# load .env
+load_dotenv()
+
+
+def _required(name):
+    value = os.getenv(name)
+    if not value:
+        raise SystemExit(f"Missing {name} in .env")
+    return value
+
+
+TELEGRAM_BOT_TOKEN = _required("TELEGRAM_BOT_TOKEN")
+SHEET_ID = _required("SHEET_ID")
+
+# optional, with defaults
+WORKSHEET_NAME = os.getenv("WORKSHEET_NAME", "Expenses")
+SERVICE_ACCOUNT_FILE = os.getenv("SERVICE_ACCOUNT_FILE", "service_account.json")
+TZ = ZoneInfo(os.getenv("TIMEZONE", "UTC"))
+
+SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}"
