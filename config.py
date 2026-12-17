@@ -16,6 +16,8 @@ def _required(name):
 
 TELEGRAM_BOT_TOKEN = _required("TELEGRAM_BOT_TOKEN")
 SHEET_ID = _required("SHEET_ID")
+# your Telegram user ID: the bot ignores everyone else
+OWNER_ID = int(_required("OWNER_ID"))
 
 # optional, with defaults
 WORKSHEET_NAME = os.getenv("WORKSHEET_NAME", "Expenses")

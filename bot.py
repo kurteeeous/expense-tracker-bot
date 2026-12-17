@@ -3,7 +3,7 @@ import math
 from datetime import datetime
 from collections import defaultdict
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-from config import TELEGRAM_BOT_TOKEN, SHEET_URL, TZ
+from config import TELEGRAM_BOT_TOKEN, SHEET_URL, TZ, OWNER_ID
 from sheets import sheets_add_expense, sheets_remove_expense, sheets_view_expenses, sheets_view_summary
 
 bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
@@ -19,6 +19,12 @@ def parse_amount(text):
     if not math.isfinite(amount) or amount <= 0:
         return None
     return amount
+
+# ignore everyone except the owner
+# must stay the first handler: only the first matching handler runs
+@bot.message_handler(func=lambda message: message.from_user.id != OWNER_ID)
+def ignore_strangers(message):
+    pass
 
 # /start function
 @bot.message_handler(commands=["start"])
