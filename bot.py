@@ -124,37 +124,57 @@ def remove_expense(message):
     else:
         bot.reply_to(message, f"Removed {label}")
 
-# view all expenses
+# /view lists only the newest entries: Telegram caps a message at 4096 characters
+VIEW_LIMIT = 10
+# long descriptions are cut so VIEW_LIMIT lines always fit in one message
+DESCRIPTION_MAX = 60
+
+def shorten(text, limit=DESCRIPTION_MAX):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+# tells the user which sheet rows were left out because they aren't valid expenses
+def skipped_note(skipped):
+    if not skipped:
+        return ""
+    shown = ", ".join(map(str, skipped[:10]))
+    more = f" and {len(skipped) - 10} more" if len(skipped) > 10 else ""
+    rows = "row" if len(skipped) == 1 else "rows"
+    return f"\n\nSkipped sheet {rows} {shown}{more}: the amount isn't a number."
+
+# view the most recent expenses, with the total of all of them
 @bot.message_handler(commands=['view'])
 def view_expenses(message):
-    expenses = sheets_view_expenses()
+    expenses, skipped = sheets_view_expenses()
 
     if not expenses:
-        bot.reply_to(message, "No expenses yet.")
+        bot.reply_to(message, "No expenses yet." + skipped_note(skipped))
         return
 
-    # calculate total and format response
     total = sum(exp['AMOUNT'] for exp in expenses)
-    lines = [f"{exp['ITEM']}: ${exp['AMOUNT']:.2f}" for exp in expenses]
-    lines.insert(0, f"Total: ${total:.2f}\n")
+    recent = expenses[-VIEW_LIMIT:]
+    lines = [f"Total: ${total:.2f} across {len(expenses)} expenses\n"]
+    if len(expenses) > VIEW_LIMIT:
+        lines.append(f"Latest {VIEW_LIMIT}:")
+    lines += [f"{shorten(exp['ITEM'] or '(no description)')}: ${exp['AMOUNT']:.2f}" for exp in recent]
 
     markup = InlineKeyboardMarkup()
     markup.add(InlineKeyboardButton("Open sheet", url=SHEET_URL))
 
-    bot.reply_to(message, "\n".join(lines), reply_markup=markup)
+    bot.reply_to(message, "\n".join(lines) + skipped_note(skipped), reply_markup=markup)
 
 # view summary of all expenses by category
 @bot.message_handler(commands=['summary'])
 def view_summary(message):
-    totals = sheets_view_summary()
+    totals, skipped = sheets_view_summary()
 
     if not totals:
-        bot.reply_to(message, "No expenses yet.")
+        bot.reply_to(message, "No expenses yet." + skipped_note(skipped))
         return
 
     text = "Spending by category:\n\n"
     for category, total in totals.items():
-        text += f"{category}: ${total:.2f}\n"
+        text += f"{shorten(category or '(no category)')}: ${total:.2f}\n"
+    text = text.rstrip() + skipped_note(skipped)
 
     markup = InlineKeyboardMarkup()
     markup.add(InlineKeyboardButton("Open sheet", url=SHEET_URL))

@@ -1,9 +1,11 @@
+import math
 from datetime import datetime
 from collections import defaultdict
 
 import gspread
+from gspread.utils import ValueRenderOption
 
-from config import SERVICE_ACCOUNT_FILE, SHEET_ID, WORKSHEET_NAME
+from config import SERVICE_ACCOUNT_FILE, SHEET_ID, WORKSHEET_NAME, TZ
 
 # initialize client once
 client = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
@@ -14,7 +16,8 @@ def capitalise(text):
     return text[:1].upper() + text[1:]
 
 def sheets_add_expense(amount, category, description):
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # TIMEZONE from .env, not the server's clock (cloud hosts usually run on UTC)
+    timestamp = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
     row = [amount, capitalise(category), capitalise(description), timestamp]
     sheet.append_row(row)
 
@@ -39,27 +42,42 @@ def sheets_remove_expense(amount, category, description):
     return len(matches)
 
 # columns, as written by sheets_add_expense: amount, category, description, timestamp
-# [1:] skips the header row
-
-# view all expenses
-def sheets_view_expenses():
-    records = sheet.get_all_values()[1:]
-    return [
-        {
+# returns (expenses, skipped): skipped holds the sheet row numbers of rows that
+# aren't valid expenses (blank amount, "$20" typed by hand, ...), so one bad
+# row can't break /view or /summary
+def _read_expenses():
+    # unformatted: amounts come back as numbers even if the column is formatted
+    # as currency, so a "$20.00" display doesn't make a good row look bad
+    all_values = sheet.get_all_values(value_render_option=ValueRenderOption.unformatted)
+    expenses, skipped = [], []
+    for row_number, row in enumerate(all_values[1:], start=2):  # row 1 is the header
+        row = [str(cell).strip() for cell in row] + [""] * 4  # pad short rows
+        if not any(row):
+            continue  # fully blank row: nothing to report
+        try:
+            amount = float(row[0])
+        except ValueError:
+            skipped.append(row_number)
+            continue
+        if not math.isfinite(amount):
+            skipped.append(row_number)
+            continue
+        expenses.append({
+            'AMOUNT': amount,
+            'CATEGORY': row[1],
             'ITEM': row[2],
-            'AMOUNT': float(row[0]),
-            'TIMESTAMP': row[3]
-        }
-        for row in records
-    ]
+            'TIMESTAMP': row[3],
+        })
+    return expenses, skipped
 
+# all valid expenses, oldest first, and the row numbers that were skipped
+def sheets_view_expenses():
+    return _read_expenses()
+
+# total per category, and the row numbers that were skipped
 def sheets_view_summary():
-    records = sheet.get_all_values()[1:]
+    expenses, skipped = _read_expenses()
     category_total = defaultdict(float)
-
-    for record in records:
-        category = record[1]
-        amount = float(record[0])
-        category_total[category] += amount
-
-    return category_total
+    for exp in expenses:
+        category_total[exp['CATEGORY']] += exp['AMOUNT']
+    return category_total, skipped
