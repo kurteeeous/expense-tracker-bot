@@ -2,11 +2,10 @@ import telebot
 from datetime import datetime
 from collections import defaultdict
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-
 from config import TELEGRAM_BOT_TOKEN, SHEET_URL, TZ
+from sheets import sheets_add_expense, sheets_remove_expense
 
 bot = telebot.TeleBot(TELEGRAM_BOT_TOKEN)
-
 # e.g. "15 dec 2026, 11:41 pm"
 time_format = "%-d %b %Y, %-I:%M %p"
 
@@ -28,21 +27,26 @@ def add_expense(message):
         category = parts[2]
         description = parts[3]
         timestamp = datetime.now().strftime(time_format)
-        
-        #include google sheets expense update function here
-        
+        sheets_add_expense(amount, category, description)
         bot.reply_to(message, 
                     f"Added expense: {amount} in category '{category}' with description '{description}' at {timestamp}.")
 
     except ValueError:
         bot.reply_to(message, "Invalid amount, please enter a numeric value.")
 
-
+@bot.message_handler(commands=["remove"])
+def remove_expense(message):
+    removed = sheets_remove_expense()
+    if removed is None:
+        bot.reply_to(message, "No expenses to remove.")
+    else:
+        user_update = f"Removed {removed[0]}, {removed[1]}, {removed[2]}"
+        bot.reply_to(message, user_update)
 
 # echo all messages back to the user
 @bot.message_handler(func=lambda message: True)
 def error_message(message):
-    bot.reply_to(message, "Select a valid command.")
+    bot.reply_to(message, "Please select a valid command.")
 
 # telegram bot polling
 if __name__ == "__main__":
