@@ -5,7 +5,6 @@ from collections import defaultdict
 import numpy as np
 # Figure (not pyplot): no GUI window, and safe to use from the bot's handler threads
 from matplotlib.figure import Figure
-from matplotlib.gridspec import GridSpec
 from matplotlib.patches import FancyBboxPatch
 from matplotlib.ticker import FuncFormatter
 
@@ -21,19 +20,33 @@ INK_SOFT = "#666666"   # axis labels, legend amounts, subtitle
 GRID = "#e7e7e7"
 BASELINE = "#c2c2c2"
 
-MONTHS_SHOWN = 6
 # slices smaller than this don't get a % printed on them (the legend still has it)
 MIN_LABELLED_SHARE = 0.06
 
 
-def _months_back(now, count):
-    # the last `count` calendar months, oldest first, ending with now's month: [(2026, 7), ...]
-    year, month = now.year, now.month
-    months = []
-    for _ in range(count):
-        months.append((year, month))
-        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
-    return months[::-1]
+def _short(name, limit=20):
+    # a hand-typed category name can be long: cut it so it can't run off the image
+    return name if len(name) <= limit else name[:limit - 1] + "…"
+
+
+def _date_range(expenses):
+    # "1–18 Dec 2026" (or "28 Nov – 18 Dec 2026") from the timestamps that parse, or ""
+    dates = []
+    for exp in expenses:
+        try:
+            dates.append(datetime.strptime(exp["TIMESTAMP"][:10], "%Y-%m-%d"))
+        except ValueError:
+            pass
+    if not dates:
+        return ""
+    first, last = min(dates), max(dates)
+    if first.date() == last.date():
+        return f"{last:%-d %b %Y}"
+    if (first.year, first.month) == (last.year, last.month):
+        return f"{first:%-d}–{last:%-d %b %Y}"
+    if first.year == last.year:
+        return f"{first:%-d %b} – {last:%-d %b %Y}"
+    return f"{first:%-d %b %Y} – {last:%-d %b %Y}"
 
 
 def _colours(names, known):
@@ -49,17 +62,19 @@ def _colours(names, known):
     return order, colours, fold
 
 
-def spending_chart(expenses, known_categories, now):
-    """PNG of all-time spending by category (pie) and the last 6 months (stacked bars).
+def spending_chart(expenses, known_categories):
+    """PNG of the sheet's spending by category: each category's share (pie) and amount (bars).
 
+    The sheet is cleared every month, so this covers everything in it, without splitting by month.
     expenses: dicts with AMOUNT, CATEGORY and TIMESTAMP ("YYYY-MM-DD HH:MM:SS"), as sheets.py reads them
     known_categories: category names in their usual order, so colours never change
-    now: a datetime in the bot's timezone, to pick the months
     Returns a BytesIO, or None if there's nothing positive to draw.
     """
-    totals = defaultdict(float)
+    totals, counts = defaultdict(float), defaultdict(int)
     for exp in expenses:
-        totals[exp["CATEGORY"] or "(no category)"] += exp["AMOUNT"]
+        name = exp["CATEGORY"] or "(no category)"
+        totals[name] += exp["AMOUNT"]
+        counts[name] += 1
     totals = {name: amount for name, amount in totals.items() if amount > 0}
     if not totals:
         return None
@@ -67,24 +82,21 @@ def spending_chart(expenses, known_categories, now):
     order, colours, fold = _colours(set(totals), list(known_categories))
     if fold:
         totals["Other"] = sum(totals.pop(name) for name in fold)
+        counts["Other"] = sum(counts[name] for name in fold)
         order.append("Other")
         colours["Other"] = OTHER_COLOUR
 
-    def category_of(exp):
-        name = exp["CATEGORY"] or "(no category)"
-        return "Other" if name in fold else name
-
     grand_total = sum(totals.values())
+    subtitle = f"${grand_total:,.2f} across {len(expenses)} expenses"
+    if dates := _date_range(expenses):
+        subtitle += f" · {dates}"
 
-    fig = Figure(figsize=(7, 9), dpi=150, facecolor="white")
-    grid = GridSpec(2, 2, figure=fig, height_ratios=[0.9, 1], width_ratios=[1.1, 1],
-                    left=0.1, right=0.96, top=0.9, bottom=0.07, hspace=0.25, wspace=0.05)
+    fig = Figure(figsize=(7, 8), dpi=150, facecolor="white")
     fig.text(0.06, 0.95, "Spending breakdown", fontsize=18, fontweight="bold", color=INK)
-    fig.text(0.06, 0.918, f"All time: ${grand_total:,.2f} across {len(expenses)} expenses",
-             fontsize=11, color=INK_SOFT)
+    fig.text(0.06, 0.915, subtitle, fontsize=11, color=INK_SOFT)
 
-    # --- pie: share of all-time spending, largest slice first, clockwise from the top
-    pie_ax = fig.add_subplot(grid[0, 0])
+    # --- pie: each category's share, largest slice first, clockwise from the top
+    pie_ax = fig.add_axes([0.04, 0.5, 0.48, 0.38])
     ranked = sorted((name for name in order if name in totals), key=lambda n: totals[n], reverse=True)
     values = np.array([totals[n] for n in ranked])
     shares = values / values.sum()
@@ -102,58 +114,45 @@ def spending_chart(expenses, known_categories, now):
                     color=INK if colours[name] in DARK_TEXT_ON else "white")
     pie_ax.set_aspect("equal")
 
-    # legend beside the pie: name, amount and share, in the same order as the slices
-    legend_ax = fig.add_subplot(grid[0, 1])
+    # legend beside the pie: name and share, in the same order as the slices
+    # (the amounts are on the bars below)
+    legend_ax = fig.add_axes([0.56, 0.5, 0.4, 0.38])
     legend_ax.axis("off")
     rows = len(ranked)
     for i, (name, value, share) in enumerate(zip(ranked, values, shares)):
         y = 0.5 + (rows - 1) * 0.09 - i * 0.18
         legend_ax.add_patch(_swatch(0.02, y, colours[name], legend_ax))
-        legend_ax.text(0.12, y + 0.025, name, fontsize=11, color=INK, va="center")
-        legend_ax.text(0.12, y - 0.045, f"${value:,.2f} · {share:.0%}", fontsize=10, color=INK_SOFT, va="center")
+        legend_ax.text(0.12, y + 0.025, _short(name), fontsize=11, color=INK, va="center")
+        legend_ax.text(0.12, y - 0.045, f"{share:.1%} of spending", fontsize=10, color=INK_SOFT, va="center")
     legend_ax.set_xlim(0, 1)
     legend_ax.set_ylim(0, 1)
 
-    # --- stacked bars: spending per month, by category
-    months = _months_back(now, MONTHS_SHOWN)
-    month_index = {f"{y:04d}-{m:02d}": i for i, (y, m) in enumerate(months)}
-    category_index = {name: i for i, name in enumerate(order)}
-    grid_values = np.zeros((len(order), len(months)))
-    for exp in expenses:
-        col = month_index.get(exp["TIMESTAMP"][:7])
-        row = category_index.get(category_of(exp))
-        if col is not None and row is not None:
-            grid_values[row, col] += exp["AMOUNT"]
-    grid_values = np.clip(grid_values, 0, None)  # a hand-typed refund can't make a bar go below 0
-    bottoms = np.vstack([np.zeros(len(months)), np.cumsum(grid_values, axis=0)[:-1]])
-    month_totals = grid_values.sum(axis=0)
+    # --- horizontal bars: each category's amount, largest at the top (same order as the pie)
+    # wide left margin: the category names sit there
+    bar_ax = fig.add_axes([0.27, 0.07, 0.69, 0.33])
+    # at least 4 rows of space, filled from the top, so bars keep the same thickness
+    rows = max(len(ranked), 4)
+    y = np.arange(rows - len(ranked), rows)[::-1]
+    bar_ax.barh(y, values, height=0.5, color=[colours[n] for n in ranked], zorder=3)
+    top = values.max()
+    for yi, name, value in zip(y, ranked, values):
+        count = counts[name]
+        bar_ax.text(value + top * 0.02, yi, f"${value:,.2f}", ha="left", va="center",
+                    fontsize=10, fontweight="bold", color=INK)
+        bar_ax.text(value + top * 0.02, yi - 0.36, f"{count} expense{'s' if count != 1 else ''}",
+                    ha="left", va="center", fontsize=8.5, color=INK_SOFT)
 
-    bar_ax = fig.add_subplot(grid[1, :])
-    x = np.arange(len(months))
-    for row, name in enumerate(order):
-        if grid_values[row].any():
-            bar_ax.bar(x, grid_values[row], bottom=bottoms[row], width=0.5,
-                       color=colours[name], edgecolor="white", linewidth=1.5, zorder=3)
-    top = month_totals.max()
-    for xi, total in zip(x, month_totals):
-        if total > 0:
-            bar_ax.text(xi, total + top * 0.02, f"${total:,.0f}", ha="center", va="bottom",
-                        fontsize=10, color=INK)
-
-    bar_ax.set_title(f"Last {MONTHS_SHOWN} months", loc="left", fontsize=13, fontweight="bold",
-                     color=INK, pad=14)
-    bar_ax.set_xticks(x, [datetime(y, m, 1).strftime("%b\n%Y" if m == 1 or i == 0 else "%b")
-                          for i, (y, m) in enumerate(months)])
-    bar_ax.set_ylim(0, top * 1.15 if top > 0 else 1)
-    bar_ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"${v:,.0f}"))
-    bar_ax.grid(axis="y", color=GRID, linewidth=0.8, zorder=0)
-    bar_ax.tick_params(colors=INK_SOFT, labelsize=10, length=0)
-    for side in ("top", "right", "left"):
+    bar_ax.set_title("By category", loc="left", fontsize=13, fontweight="bold", color=INK, pad=12)
+    bar_ax.set_yticks(y, [_short(name) for name in ranked])
+    bar_ax.set_xlim(0, top * 1.3)  # room for the amount labels
+    bar_ax.set_ylim(-0.7, rows - 0.4)
+    bar_ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"${v:,.0f}"))
+    bar_ax.grid(axis="x", color=GRID, linewidth=0.8, zorder=0)
+    bar_ax.tick_params(axis="x", colors=INK_SOFT, labelsize=9, length=0)
+    bar_ax.tick_params(axis="y", colors=INK, labelsize=11, length=0)
+    for side in ("top", "right", "bottom"):
         bar_ax.spines[side].set_visible(False)
-    bar_ax.spines["bottom"].set_color(BASELINE)
-    if top == 0:
-        bar_ax.text(0.5, 0.5, "No dated expenses in these months", transform=bar_ax.transAxes,
-                    ha="center", va="center", fontsize=11, color=INK_SOFT)
+    bar_ax.spines["left"].set_color(BASELINE)
 
     buf = BytesIO()
     fig.savefig(buf, format="png", facecolor="white")

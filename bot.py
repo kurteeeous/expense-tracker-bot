@@ -2,7 +2,7 @@ import telebot
 import math
 from datetime import datetime
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, BotCommand
-from config import TELEGRAM_BOT_TOKEN, SHEET_URL, OWNER_ID, TZ
+from config import TELEGRAM_BOT_TOKEN, SHEET_URL, OWNER_ID
 from charts import spending_chart
 from sheets import (
     sheets_add_expense, sheets_remove_expense, sheets_view_expenses, sheets_view_summary,
@@ -487,7 +487,7 @@ def send_chart(call):
     chat_id = call.message.chat.id
     bot.send_chat_action(chat_id, "upload_photo")  # "sending photo..." while it's drawn
     expenses, _ = sheets_view_expenses()
-    chart = spending_chart(expenses, list(CATEGORIES.values()), datetime.now(TZ))
+    chart = spending_chart(expenses, list(CATEGORIES.values()))
     if chart is None:
         bot.answer_callback_query(call.id, "No expenses to chart yet.")
         return
