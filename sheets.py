@@ -30,7 +30,7 @@ def sheets_view_expenses():
     records = sheet.get_all_values()[1:]
     return [
         {
-            'DESCRIPTION': row[2],
+            'ITEM': row[2],
             'AMOUNT': float(row[0]),
             'TIMESTAMP': row[3]
         }

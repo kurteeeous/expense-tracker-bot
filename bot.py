@@ -29,36 +29,34 @@ def ignore_strangers(message):
 # /start function
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
-    bot.reply_to(message, "Hello!")
+    bot.reply_to(message, "Expense tracker ready. Send /help to see the commands.")
 
 # /add <amount> <category> <description>
 @bot.message_handler(commands=["add"])
 def add_expense(message):
     parts = message.text.split(maxsplit=3)
     if len(parts) != 4:
-        bot.reply_to(message, "Usage: /add <amount> <category> <description>")
+        bot.reply_to(message, "Usage: /add <amount> <category> <description>\nExample: /add 12.50 food lunch")
         return
 
     amount = parse_amount(parts[1])
     if amount is None:
-        bot.reply_to(message, "Invalid amount, please enter a positive numeric value.")
+        bot.reply_to(message, "Amount must be a positive number, e.g. 12.50.")
         return
 
     category = parts[2]
     description = parts[3]
-    timestamp = datetime.now().strftime(time_format)
     sheets_add_expense(amount, category, description)
-    bot.reply_to(message, 
-                f"Added expense: {amount:.2f} in category '{category}' with description '{description}' at {timestamp}.")
+    bot.reply_to(message, f"Added ${amount:.2f} to {category}: {description}")
 
 # remove most recent expense
 @bot.message_handler(commands=["remove"])
 def remove_expense(message):
     removed = sheets_remove_expense()
     if removed is None:
-        bot.reply_to(message, "No expenses to remove.")
+        bot.reply_to(message, "Nothing to remove.")
     else:
-        user_update = f"Removed {removed[0]}, {removed[1]}, {removed[2]}"
+        user_update = f"Removed ${float(removed[0]):.2f} from {removed[1]}: {removed[2]}"
         bot.reply_to(message, user_update)
 
 # view all expenses
@@ -67,16 +65,16 @@ def view_expenses(message):
     expenses = sheets_view_expenses()
 
     if not expenses:
-        bot.reply_to(message, "❌ No expenses recorded yet!")
+        bot.reply_to(message, "No expenses yet.")
         return
-    
+
     # calculate total and format response
     total = sum(exp['AMOUNT'] for exp in expenses)
-    lines = [f"{exp['DESCRIPTION']}: ${exp['AMOUNT']:.2f}" for exp in expenses]
-    lines.insert(0, f"💸 Total Expenses: ${total:.2f}\n")
+    lines = [f"{exp['ITEM']}: ${exp['AMOUNT']:.2f}" for exp in expenses]
+    lines.insert(0, f"Total: ${total:.2f}\n")
 
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("View Expenses", url=SHEET_URL))
+    markup.add(InlineKeyboardButton("Open sheet", url=SHEET_URL))
 
     bot.reply_to(message, "\n".join(lines), reply_markup=markup)
 
@@ -86,35 +84,34 @@ def view_summary(message):
     totals = sheets_view_summary()
 
     if not totals:
-        bot.reply_to(message, "No expenses recorded yet.")
+        bot.reply_to(message, "No expenses yet.")
         return
-    
-    text = "Here's your expense summary:\n\n"
+
+    text = "Spending by category:\n\n"
     for category, total in totals.items():
         text += f"{category}: ${total:.2f}\n"
 
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("View Expenses", url=SHEET_URL))
+    markup.add(InlineKeyboardButton("Open sheet", url=SHEET_URL))
     bot.reply_to(message, text, reply_markup=markup)
 
 
 # list all available commands
 @bot.message_handler(commands=['help'])
 def show_help(message):
-    bot.reply_to(message, 
-        "Available commands:\n"
-        "/start - Start the bot\n"
-        "/add <amount> <category> <item> - Add expense\n"
-        "/remove - Remove most recent expense\n"
-        "/view - View your expenses\n"
-        "/summary - View summary of expenses\n"
-        "/help - Show commands"
+    bot.reply_to(message,
+        "Commands:\n"
+        "/add <amount> <category> <description> - Add an expense\n"
+        "/remove - Remove the last expense\n"
+        "/view - List all expenses\n"
+        "/summary - Totals by category\n"
+        "/help - Show this list"
     )
 
 # echo all messages back to the user
 @bot.message_handler(func=lambda message: True)
 def error_message(message):
-    bot.reply_to(message, "Please select a valid command.")
+    bot.reply_to(message, "Unknown command. Send /help to see the commands.")
 
 # telegram bot polling
 if __name__ == "__main__":
