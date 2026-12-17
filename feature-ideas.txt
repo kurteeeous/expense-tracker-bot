@@ -42,3 +42,16 @@ SHEET LAYOUT TIP
 Fix the columns now so new features don't force a migration later:
 
     Timestamp | Amount | Category | Description | User ID
+
+HOSTING (when the bot is done)
+------------------------------
+The bot polls Telegram and stores data in Google Sheets, so it only needs an
+always-on machine. Stop the VS Code copy once it's hosted (two copies polling
+the same token give 409 Conflict errors).
+- Google Cloud e2-micro VM ("Always Free", us-central1/us-east1/us-west1): $0, no code changes.
+    Clone the repo, make a venv, copy .env + service_account.json over by hand,
+    set TIMEZONE, and run it as a systemd service with Restart=always.
+    Update with: git pull && sudo systemctl restart expense-bot
+- Railway: about $5/month, nothing to maintain, redeploys on every git push.
+    Small change needed: load the service account JSON from an env var instead of a file.
+Check current free-tier terms and prices before signing up.

@@ -1,7 +1,7 @@
 import telebot
 import math
 from datetime import datetime
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, ForceReply
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, BotCommand
 from config import TELEGRAM_BOT_TOKEN, SHEET_URL, OWNER_ID
 from sheets import (
     sheets_add_expense, sheets_remove_expense, sheets_view_expenses, sheets_view_summary,
@@ -110,8 +110,10 @@ def budget_line(category, spent, budget):
 
 # every budget's line for this month, or "" if none are set
 # first: a category to put at the top (the one just added to)
-def budgets_text(first=None):
-    budgets = sheets_get_budgets()
+# budgets: pass them in if already read, to skip reading the sheet again
+def budgets_text(first=None, budgets=None):
+    if budgets is None:
+        budgets = sheets_get_budgets()
     if not budgets:
         return ""
     spending = sheets_month_spending()
@@ -251,12 +253,44 @@ def confirm_undo(call):
         text = "The sheet changed since then, so nothing was deleted. Send /undo again."
     bot.edit_message_text(text, chat_id, message_id)
 
-# /budget: show budgets, or set/remove one for a category
+# category key -> monthly budget, for the categories in CATEGORIES that have one
+# (a budget row typed by hand under another name has no buttons)
+def budgeted_keys(budgets):
+    by_name = {name.lower(): amount for name, amount in budgets.items()}
+    return {key: by_name[name.lower()] for key, name in CATEGORIES.items() if name.lower() in by_name}
+
+# the /budget buttons: Set only while some category has no budget,
+# Edit and Remove only once one has
+def budget_menu(budgets):
+    have = budgeted_keys(budgets)
+    markup = InlineKeyboardMarkup(row_width=1)
+    if len(have) < len(CATEGORIES):
+        markup.add(InlineKeyboardButton("Set budget", callback_data="budget:set"))
+    if have:
+        markup.add(
+            InlineKeyboardButton("Edit budget", callback_data="budget:edit"),
+            InlineKeyboardButton("Remove budget", callback_data="budget:remove"),
+        )
+    return markup
+
+# /budget's message: this month's spending against each budget, with the buttons
+def budget_overview():
+    budgets = sheets_get_budgets()
+    return budgets_text(budgets=budgets) or "No budgets set yet.", budget_menu(budgets)
+
+# what each button asks, and what to say when it has nothing to list
+BUDGET_ACTIONS = {
+    "set": ("Pick a category to set a budget for:", "Every category has a budget. Use Edit budget."),
+    "edit": ("Pick a budget to change:", "No budgets set yet."),
+    "remove": ("Pick a budget to remove:", "No budgets set yet."),
+}
+
+# /budget: show budgets with Set/Edit/Remove buttons, or set/remove one by typing
 @bot.message_handler(commands=["budget"])
 def budget(message):
     usage = (
         "Usage:\n"
-        "/budget - This month's spending against your budgets\n"
+        "/budget - This month's spending, with buttons to set, edit or remove a budget\n"
         "/budget <category> <amount> - Set a monthly budget\n"
         "/budget <category> off - Remove it\n"
         f"Categories: {', '.join(CATEGORIES)}\n"
@@ -265,7 +299,8 @@ def budget(message):
     parts = message.text.split()
 
     if len(parts) == 1:
-        bot.reply_to(message, budgets_text() or "No budgets set yet.\n\n" + usage)
+        text, markup = budget_overview()
+        bot.reply_to(message, text, reply_markup=markup)
         return
 
     if len(parts) != 3:
@@ -287,10 +322,100 @@ def budget(message):
         bot.reply_to(message, usage)
         return
 
+    save_budget(message, category, amount)
+
+def save_budget(message, category, amount):
     sheets_set_budget(category, amount)
     spent = sheets_month_spending().get(category, 0.0)
     bot.reply_to(message,
         f"Budget for {category} set to ${amount:.2f} a month.\n\n" + budget_line(category, spent, amount))
+
+# a /budget button: budget:<action> lists the categories, budget:<action>:<key> acts on one,
+# budget:back returns to the overview. Everything is in the button data, so these never expire
+@bot.callback_query_handler(func=lambda call: call.data.startswith("budget:"))
+def budget_button(call):
+    if not is_owner_call(call):
+        return
+
+    parts = call.data.split(":")
+    action = parts[1]
+    chat_id, message_id = call.message.chat.id, call.message.message_id
+
+    if action == "back":
+        bot.answer_callback_query(call.id)
+        text, markup = budget_overview()
+        bot.edit_message_text(text, chat_id, message_id, reply_markup=markup)
+        return
+
+    if action not in BUDGET_ACTIONS or (len(parts) == 3 and parts[2] not in CATEGORIES):
+        bot.answer_callback_query(call.id, "Unknown option.")
+        return
+
+    have = budgeted_keys(sheets_get_budgets())
+
+    # first tap: list the categories this button applies to
+    if len(parts) == 2:
+        prompt, nothing = BUDGET_ACTIONS[action]
+        if action == "set":
+            buttons = [(key, CATEGORIES[key]) for key in CATEGORIES if key not in have]
+        else:
+            buttons = [(key, f"{CATEGORIES[key]} (${amount:.2f})") for key, amount in have.items()]
+        if not buttons:
+            bot.answer_callback_query(call.id, nothing)
+            return
+
+        bot.answer_callback_query(call.id)
+        markup = InlineKeyboardMarkup(row_width=1)
+        markup.add(*[InlineKeyboardButton(label, callback_data=f"budget:{action}:{key}") for key, label in buttons])
+        markup.add(InlineKeyboardButton("« Back", callback_data="budget:back"))
+        bot.edit_message_text(prompt, chat_id, message_id, reply_markup=markup)
+        return
+
+    # second tap: a category was picked
+    key = parts[2]
+    category = CATEGORIES[key]
+    bot.answer_callback_query(call.id)
+
+    if action == "remove":
+        if key in have:
+            sheets_set_budget(category, None)
+            done = f"Removed the budget for {category}."
+        else:
+            done = f"{category} has no budget."
+        text, markup = budget_overview()
+        bot.edit_message_text(done + "\n\n" + text, chat_id, message_id, reply_markup=markup)
+        return
+
+    if key in have:
+        bot.edit_message_text(f"Changing the budget for {category}", chat_id, message_id)
+        prompt = f"{category} is ${have[key]:.2f} a month. Reply with the new amount, e.g. 300"
+    else:
+        bot.edit_message_text(f"Setting a budget for {category}", chat_id, message_id)
+        prompt = f"Reply with the monthly budget for {category}, e.g. 300"
+    ask_for_budget(chat_id, category, prompt)
+
+def ask_for_budget(chat_id, category, prompt):
+    # only one pending reply at a time (this also drops a pending /add)
+    bot.clear_step_handler_by_chat_id(chat_id)
+    sent = bot.send_message(chat_id, prompt, reply_markup=ForceReply())
+    bot.register_next_step_handler(sent, budget_reply, category)
+
+# reply to the budget prompt: save it, or ask again if it isn't a positive number
+def budget_reply(message, category):
+    text = (message.text or "").strip()
+
+    # another command instead of a reply: drop this and run that command
+    if text.startswith("/"):
+        bot.process_new_messages([message])
+        return
+
+    amount = parse_amount(text.removeprefix("$"))
+    if amount is None:
+        ask_for_budget(message.chat.id, category,
+            f"The budget must be a positive number, e.g. 300. Reply with the monthly budget for {category}")
+        return
+
+    save_budget(message, category, amount)
 
 # /view lists only the newest entries: Telegram caps a message at 4096 characters
 VIEW_LIMIT = 10
@@ -360,7 +485,7 @@ def show_help(message):
         "/remove <amount> <category> <description> - Remove that expense\n"
         "/view - Total and the latest expenses\n"
         "/summary - Totals by category\n"
-        "/budget - Monthly budgets: /budget food 300 to set one\n"
+        "/budget - Monthly budgets, with buttons to set, edit or remove one\n"
         f"   Categories: {', '.join(CATEGORIES)}\n"
         "/help - Show this list"
     )
@@ -406,7 +531,19 @@ def quick_pick(call):
         text = record_expense(amount, CATEGORIES[key], description)
     bot.edit_message_text(text, chat_id, message_id)
 
+# the menu Telegram shows when you type "/": keep in step with /help
+MENU_COMMANDS = [
+    BotCommand("add", "Pick a category, then reply <amount> <description>"),
+    BotCommand("undo", "Delete the last expense (asks first)"),
+    BotCommand("remove", "Remove an expense: /remove 20 food macdonalds"),
+    BotCommand("view", "Total and the latest expenses"),
+    BotCommand("summary", "Totals by category"),
+    BotCommand("budget", "Monthly budgets: set, edit or remove one"),
+    BotCommand("help", "Show all commands"),
+]
+
 # telegram bot polling
 if __name__ == "__main__":
+    bot.set_my_commands(MENU_COMMANDS)
     print("Bot is running...")
     bot.infinity_polling()
