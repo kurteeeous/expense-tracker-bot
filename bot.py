@@ -2,7 +2,8 @@ import telebot
 import math
 from datetime import datetime
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, BotCommand
-from config import TELEGRAM_BOT_TOKEN, SHEET_URL, OWNER_ID
+from config import TELEGRAM_BOT_TOKEN, SHEET_URL, OWNER_ID, TZ
+from charts import spending_chart
 from sheets import (
     sheets_add_expense, sheets_remove_expense, sheets_view_expenses, sheets_view_summary,
     sheets_last_expense, sheets_delete_expense, sheets_month_spending,
@@ -470,8 +471,29 @@ def view_summary(message):
     text = text.rstrip() + skipped_note(skipped)
 
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("Open sheet", url=SHEET_URL))
+    markup.add(
+        InlineKeyboardButton("📊 View chart", callback_data="chart"),
+        InlineKeyboardButton("Open sheet", url=SHEET_URL),
+    )
     bot.reply_to(message, text, reply_markup=markup)
+
+# the /summary chart button: draw the chart from the sheet as it is now and send it as a photo
+# (the button holds no data, so it keeps working after a restart)
+@bot.callback_query_handler(func=lambda call: call.data == "chart")
+def send_chart(call):
+    if not is_owner_call(call):
+        return
+
+    chat_id = call.message.chat.id
+    bot.send_chat_action(chat_id, "upload_photo")  # "sending photo..." while it's drawn
+    expenses, _ = sheets_view_expenses()
+    chart = spending_chart(expenses, list(CATEGORIES.values()), datetime.now(TZ))
+    if chart is None:
+        bot.answer_callback_query(call.id, "No expenses to chart yet.")
+        return
+
+    bot.answer_callback_query(call.id)
+    bot.send_photo(chat_id, chart, caption="Tap the chart to open it full screen.")
 
 
 # list all available commands
@@ -484,7 +506,7 @@ def show_help(message):
         "/undo - Delete the last expense (asks first)\n"
         "/remove <amount> <category> <description> - Remove that expense\n"
         "/view - Total and the latest expenses\n"
-        "/summary - Totals by category\n"
+        "/summary - Totals by category, with a chart button\n"
         "/budget - Monthly budgets, with buttons to set, edit or remove one\n"
         f"   Categories: {', '.join(CATEGORIES)}\n"
         "/help - Show this list"
@@ -537,7 +559,7 @@ MENU_COMMANDS = [
     BotCommand("undo", "Delete the last expense (asks first)"),
     BotCommand("remove", "Remove an expense: /remove 20 food macdonalds"),
     BotCommand("view", "Total and the latest expenses"),
-    BotCommand("summary", "Totals by category"),
+    BotCommand("summary", "Totals by category, with a chart"),
     BotCommand("budget", "Monthly budgets: set, edit or remove one"),
     BotCommand("help", "Show all commands"),
 ]
