@@ -21,3 +21,29 @@ def sheets_remove_expense():
     last_row = all_values[-1]
     sheet.delete_rows(len(all_values))
     return last_row
+
+# columns, as written by sheets_add_expense: amount, category, description, timestamp
+# [1:] skips the header row
+
+# view all expenses
+def sheets_view_expenses():
+    records = sheet.get_all_values()[1:]
+    return [
+        {
+            'ITEM': row[2],
+            'AMOUNT': float(row[0]),
+            'TIMESTAMP': row[3]
+        }
+        for row in records
+    ]
+
+def sheets_view_summary():
+    records = sheet.get_all_values()[1:]
+    category_total = defaultdict(float)
+
+    for record in records:
+        category = record[1]
+        amount = float(record[0])
+        category_total[category] += amount
+
+    return category_total
