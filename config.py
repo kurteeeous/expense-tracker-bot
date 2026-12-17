@@ -21,6 +21,8 @@ OWNER_ID = int(_required("OWNER_ID"))
 
 # optional, with defaults
 WORKSHEET_NAME = os.getenv("WORKSHEET_NAME", "Expenses")
+# tab for /budget, created on first use: category | monthly budget
+BUDGET_WORKSHEET_NAME = os.getenv("BUDGET_WORKSHEET_NAME", "Budgets")
 SERVICE_ACCOUNT_FILE = os.getenv("SERVICE_ACCOUNT_FILE", "service_account.json")
 TZ = ZoneInfo(os.getenv("TIMEZONE", "UTC"))
 

@@ -5,11 +5,12 @@ from collections import defaultdict
 import gspread
 from gspread.utils import ValueRenderOption
 
-from config import SERVICE_ACCOUNT_FILE, SHEET_ID, WORKSHEET_NAME, TZ
+from config import SERVICE_ACCOUNT_FILE, SHEET_ID, WORKSHEET_NAME, BUDGET_WORKSHEET_NAME, TZ
 
 # initialize client once
 client = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
-sheet = client.open_by_key(SHEET_ID).worksheet(WORKSHEET_NAME)
+spreadsheet = client.open_by_key(SHEET_ID)
+sheet = spreadsheet.worksheet(WORKSHEET_NAME)
 
 # upper-case the first letter only, leave the rest as typed ("kFC run" -> "KFC run")
 def capitalise(text):
@@ -63,6 +64,7 @@ def _read_expenses():
             skipped.append(row_number)
             continue
         expenses.append({
+            'ROW': row_number,
             'AMOUNT': amount,
             'CATEGORY': row[1],
             'ITEM': row[2],
@@ -81,3 +83,79 @@ def sheets_view_summary():
     for exp in expenses:
         category_total[exp['CATEGORY']] += exp['AMOUNT']
     return category_total, skipped
+
+# the newest valid expense (the lowest one in the sheet), or None
+def sheets_last_expense():
+    expenses, _ = _read_expenses()
+    return expenses[-1] if expenses else None
+
+# delete the expense /undo showed, but only if that row still holds it:
+# if the sheet was edited in between, nothing is deleted and False is returned
+def sheets_delete_expense(expected):
+    expenses, _ = _read_expenses()
+    for exp in expenses:
+        if exp == expected:
+            sheet.delete_rows(exp['ROW'])
+            return True
+    return False
+
+# total per category for the current calendar month (in TIMEZONE)
+def sheets_month_spending():
+    expenses, _ = _read_expenses()
+    month = datetime.now(TZ).strftime("%Y-%m")  # timestamps start "YYYY-MM-DD"
+    totals = defaultdict(float)
+    for exp in expenses:
+        if exp['TIMESTAMP'].startswith(month):
+            totals[exp['CATEGORY']] += exp['AMOUNT']
+    return totals
+
+# --- budgets: a second tab with columns category | monthly budget ---
+
+_budget_sheet = None
+
+# the Budgets tab; with create=True it's made (with a header row) if missing,
+# otherwise None is returned, so reading budgets never adds a tab
+def _budgets(create=False):
+    global _budget_sheet
+    if _budget_sheet is None:
+        try:
+            _budget_sheet = spreadsheet.worksheet(BUDGET_WORKSHEET_NAME)
+        except gspread.WorksheetNotFound:
+            if not create:
+                return None
+            _budget_sheet = spreadsheet.add_worksheet(BUDGET_WORKSHEET_NAME, rows=20, cols=2)
+            _budget_sheet.append_row(["Category", "Monthly budget"])
+    return _budget_sheet
+
+# rows of the Budgets tab as (row number, category, budget), skipping bad rows
+def _budget_rows():
+    tab = _budgets()
+    if tab is None:
+        return []
+    values = tab.get_all_values(value_render_option=ValueRenderOption.unformatted)
+    rows = []
+    for row_number, row in enumerate(values[1:], start=2):
+        row = [str(cell).strip() for cell in row] + ["", ""]
+        try:
+            budget = float(row[1])
+        except ValueError:
+            continue
+        if row[0] and math.isfinite(budget) and budget > 0:
+            rows.append((row_number, row[0], budget))
+    return rows
+
+# {category: monthly budget}
+def sheets_get_budgets():
+    return {category: budget for _, category, budget in _budget_rows()}
+
+# set a category's monthly budget; None removes it
+def sheets_set_budget(category, budget):
+    for row_number, row_category, _ in _budget_rows():
+        if row_category.lower() == category.lower():
+            if budget is None:
+                _budgets().delete_rows(row_number)
+            else:
+                _budgets().update_cell(row_number, 2, budget)
+            return
+    if budget is not None:
+        _budgets(create=True).append_row([category, budget])
