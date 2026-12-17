@@ -1,3 +1,4 @@
+import json
 import math
 from datetime import datetime
 from collections import defaultdict
@@ -5,10 +6,17 @@ from collections import defaultdict
 import gspread
 from gspread.utils import ValueRenderOption
 
-from config import SERVICE_ACCOUNT_FILE, SHEET_ID, WORKSHEET_NAME, BUDGET_WORKSHEET_NAME, TZ
+from config import SERVICE_ACCOUNT_FILE, SERVICE_ACCOUNT_JSON, SHEET_ID, WORKSHEET_NAME, BUDGET_WORKSHEET_NAME, TZ
 
-# initialize client once
-client = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
+# initialize client once: the env variable (hosting) if set, else the local file
+if SERVICE_ACCOUNT_JSON:
+    try:
+        credentials = json.loads(SERVICE_ACCOUNT_JSON)
+    except json.JSONDecodeError:
+        raise SystemExit("GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON: paste the whole service_account.json")
+    client = gspread.service_account_from_dict(credentials)
+else:
+    client = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
 spreadsheet = client.open_by_key(SHEET_ID)
 sheet = spreadsheet.worksheet(WORKSHEET_NAME)
 
