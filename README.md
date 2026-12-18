@@ -1,4 +1,4 @@
-# Expense Tracker Bot
+# SmartSpendee - Expense Tracker Bot
 
 A personal Telegram bot that logs your spending to a Google Sheet. Send it a message like `12.50 lunch`, tap a category, and the expense is saved as a new row. You can view recent expenses, see totals by category with a chart, and set monthly budgets per category, all from Telegram. The sheet stays yours to open and edit directly.
 
